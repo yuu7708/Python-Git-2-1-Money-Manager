@@ -1,0 +1,16 @@
+# Python 캐시
+__pycache__/
+*.py[cod]
+
+# 가계부 데이터 및 테스트 임시 파일
+data/
+*.tmp
+*.csv
+
+# 가상환경
+.venv/
+venv/
+
+# 운영체제 파일
+.DS_Store
+Thumbs.db
