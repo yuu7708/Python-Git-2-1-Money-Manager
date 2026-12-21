@@ -133,6 +133,18 @@ JSONL 형식을 사용하며, 각 데이터는 한 줄씩 저장됩니다.
 
 프로그램 최초 실행 시 데이터 폴더와 저장 파일을 자동으로 준비합니다.
 
+기본 저장 위치는 `data`이며, `-data-dir` 옵션으로 저장 폴더를 변경할 수 있습니다.
+
+예시:
+
+```powershell
+py -m budget_app list -data-dir my_data
+py -m budget_app add -data-dir my_data
+```
+
+지정한 폴더가 없으면 자동으로 생성하며, 거래·카테고리·예산 파일도 해당 폴더에 저장됩니다.
+
+
 ## 7. CSV 파일 형식
 
 CSV 가져오기와 내보내기는 헤더가 포함된 UTF-8 형식을 사용합니다.

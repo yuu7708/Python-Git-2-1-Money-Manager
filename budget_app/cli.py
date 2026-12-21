@@ -1,6 +1,7 @@
 
 import argparse
 from heapq import nlargest
+from datetime import datetime
 
 from .service import (
     create_transaction,
@@ -28,18 +29,63 @@ def add_data_dir_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+
 def add_transaction() -> None:
-    """사용자에게 입력받아 거래를 추가합니다."""
+    """사용자에게 입력받아 검증한 뒤 거래를 추가합니다."""
     print("\n========== 거래 추가 ==========")
 
-    transaction_date = input("날짜(YYYY-MM-DD): ")
-    transaction_type = input("타입(income/expense): ")
+    # 날짜 입력 및 검증
+    while True:
+        transaction_date = input("날짜(YYYY-MM-DD): ").strip()
 
-    print("등록된 카테고리:", ", ".join(load_categories()))
-    category = input("카테고리: ")
+        try:
+            parsed_date = datetime.strptime(
+                transaction_date, "%Y-%m-%d"
+            )
+            if parsed_date.strftime("%Y-%m-%d") != transaction_date:
+                raise ValueError
 
-    amount = int(input("금액(양수): "))
-    memo = input("메모(선택): ")
+            break
+        except ValueError:
+            print("[입력 오류] 날짜는 YYYY-MM-DD 형식으로 입력하세요.")
+
+    # 거래 타입 입력 및 검증
+    while True:
+        transaction_type = input("타입(income/expense): ").strip()
+
+        if transaction_type in ("income", "expense"):
+            break
+
+        print("[입력 오류] income 또는 expense를 입력하세요.")
+
+    # 카테고리 입력 및 검증
+    categories = load_categories()
+    print("등록된 카테고리:", ", ".join(categories))
+
+    while True:
+        category = input("카테고리: ").strip()
+
+        if category in categories:
+            break
+
+        print("[입력 오류] 등록된 카테고리 중에서 선택하세요.")
+
+    # 금액 입력 및 검증
+    while True:
+        amount_text = input("금액(양수): ").strip()
+
+        try:
+            amount = int(amount_text)
+
+            if amount <= 0:
+                print("[입력 오류] 금액은 0보다 큰 숫자여야 합니다.")
+                continue
+
+            break
+        except ValueError:
+            print("[입력 오류] 금액은 숫자로 입력하세요.")
+
+    memo = input("메모(선택): ").strip()
 
     tag_text = input("태그(쉼표로 구분, 없으면 엔터): ")
     tags = [tag.strip() for tag in tag_text.split(",") if tag.strip()]
