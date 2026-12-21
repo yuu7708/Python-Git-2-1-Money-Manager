@@ -448,11 +448,16 @@ def main() -> int:
 
         return 0
 
+    
     except (ValueError, OSError) as error:
         print(f"\n[오류] {error}")
         print("[힌트] 입력값과 저장 파일을 확인하세요.")
         return 1
 
+    except Exception as error:
+        print(f"\n[오류] 예상하지 못한 문제가 발생했습니다: {error}")
+        print("[힌트] 입력값과 저장 파일을 확인하고 다시 실행하세요.")
+        return 1
 
 if __name__ == "__main__":
     raise SystemExit(main())
