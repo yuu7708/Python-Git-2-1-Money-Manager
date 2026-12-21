@@ -7,7 +7,7 @@ from typing import Iterator
 from .models import Transaction
 
 
-# 데이터를 저장할 폴더
+# 데이터를 저장할 기본 폴더
 DATA_DIR = Path("data")
 
 # 데이터를 저장할 파일 3개
@@ -22,12 +22,29 @@ DEFAULT_CATEGORIES = [
     "transport",
     "rent",
     "salary",
-    "etc"
+    "etc",
 ]
 
 
-def initialize_data_files() -> None:
+def set_data_dir(data_dir: str | Path) -> None:
+    """데이터 저장 폴더와 파일 경로를 변경합니다."""
+    global DATA_DIR
+    global TRANSACTIONS_FILE
+    global CATEGORIES_FILE
+    global BUDGETS_FILE
+
+    DATA_DIR = Path(data_dir)
+
+    TRANSACTIONS_FILE = DATA_DIR / "transactions.jsonl"
+    CATEGORIES_FILE = DATA_DIR / "categories.jsonl"
+    BUDGETS_FILE = DATA_DIR / "budgets.jsonl"
+
+
+def initialize_data_files(data_dir: str | Path | None = None) -> None:
     """데이터 폴더와 파일을 준비합니다."""
+    if data_dir is not None:
+        set_data_dir(data_dir)
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     TRANSACTIONS_FILE.touch(exist_ok=True)

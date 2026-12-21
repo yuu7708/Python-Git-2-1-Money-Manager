@@ -19,6 +19,15 @@ from .service import (
 from .storage import initialize_data_files, iter_transactions
 
 
+def add_data_dir_option(parser: argparse.ArgumentParser) -> None:
+    """데이터 저장 폴더 옵션을 추가합니다."""
+    parser.add_argument(
+        "-data-dir",
+        default=argparse.SUPPRESS,
+        help="데이터 파일을 저장할 폴더 (기본값: data)",
+    )
+
+
 def add_transaction() -> None:
     """사용자에게 입력받아 거래를 추가합니다."""
     print("\n========== 거래 추가 ==========")
@@ -134,7 +143,6 @@ def search_transactions_cli(args: argparse.Namespace) -> None:
 
 def update_transaction_cli(args: argparse.Namespace) -> None:
     """거래 내역을 수정합니다."""
-
     if all(
         value is None
         for value in (
@@ -170,7 +178,6 @@ def update_transaction_cli(args: argparse.Namespace) -> None:
 
 def delete_transaction_cli(args: argparse.Namespace) -> None:
     """거래 내역을 삭제합니다."""
-
     found = delete_transaction(args.id)
 
     if found:
@@ -178,8 +185,11 @@ def delete_transaction_cli(args: argparse.Namespace) -> None:
     else:
         print(f"[삭제 실패] 해당 거래가 없습니다. id={args.id}")
 
+
 def show_month_summary(month: str, top: int) -> None:
     """월별 수입, 지출, 예산을 보여줍니다."""
+    if top <= 0:
+        raise ValueError("top은 1 이상의 숫자여야 합니다.")
 
     result = get_month_summary(month, top)
 
@@ -196,16 +206,19 @@ def show_month_summary(month: str, top: int) -> None:
 
     if result["top_categories"]:
         for index, (category, amount) in enumerate(
-            result["top_categories"], start=1
+            result["top_categories"],
+            start=1,
         ):
             print(f"{index}. {category}: {amount:,}원")
     else:
         print("지출 내역 없음")
 
-    # 저장된 월별 예산 불러오기
     budget = get_month_budget(month)
 
     if budget is not None:
+        if budget <= 0:
+            raise ValueError("저장된 예산 금액이 올바르지 않습니다.")
+
         usage_rate = result["expense"] / budget * 100
 
         print(f"\n월 예산: {budget:,}원")
@@ -215,15 +228,16 @@ def show_month_summary(month: str, top: int) -> None:
             print("[경고] 월 예산을 초과했습니다!")
         else:
             print("[정상] 예산 범위 안에서 사용 중입니다.")
-
     else:
         print("\n설정된 예산이 없습니다.")
 
     print("===================================")
+
+
 def import_csv_cli(csv_path: str) -> None:
     """CSV 파일에서 거래를 가져옵니다."""
-    count = import_transactions(csv_path)
-    print(f"[완료] imported={count}, skipped=0")
+    imported, skipped = import_transactions(csv_path)
+    print(f"[완료] imported={imported}, skipped={skipped}")
 
 
 def export_csv_cli(args: argparse.Namespace) -> None:
@@ -236,25 +250,33 @@ def export_csv_cli(args: argparse.Namespace) -> None:
     )
     print(f"[완료] {args.out} ({count} records)")
 
+
 def main() -> int:
     """프로그램의 명령어를 실행합니다."""
-    initialize_data_files()
-
     parser = argparse.ArgumentParser(
         prog="budget_app",
         add_help=False,
     )
     parser.add_argument("-help", action="help", help="사용 방법 보기")
+    add_data_dir_option(parser)
 
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(
+        dest="command",
+        required=True,
+    )
 
+    # 거래 추가
     add_parser = commands.add_parser("add", add_help=False)
     add_parser.add_argument("-help", action="help")
+    add_data_dir_option(add_parser)
 
+    # 거래 목록
     list_parser = commands.add_parser("list", add_help=False)
     list_parser.add_argument("-help", action="help")
     list_parser.add_argument("-limit", "--limit", type=int, default=10)
+    add_data_dir_option(list_parser)
 
+    # 거래 검색
     search_parser = commands.add_parser("search", add_help=False)
     search_parser.add_argument("-help", action="help")
     search_parser.add_argument("-from", dest="from_date")
@@ -264,9 +286,13 @@ def main() -> int:
     search_parser.add_argument("-q", dest="query")
     search_parser.add_argument("-tag")
     search_parser.add_argument("-limit", "--limit", type=int, default=10)
+    add_data_dir_option(search_parser)
 
+    # 카테고리 관리
     category_parser = commands.add_parser("category", add_help=False)
     category_parser.add_argument("-help", action="help")
+    add_data_dir_option(category_parser)
+
     category_commands = category_parser.add_subparsers(
         dest="category_action",
         required=True,
@@ -275,7 +301,9 @@ def main() -> int:
     for action in ["add", "list", "remove"]:
         sub_parser = category_commands.add_parser(action, add_help=False)
         sub_parser.add_argument("-help", action="help")
+        add_data_dir_option(sub_parser)
 
+    # 거래 수정
     update_parser = commands.add_parser("update", add_help=False)
     update_parser.add_argument("-help", action="help")
     update_parser.add_argument("--id", required=True)
@@ -285,18 +313,25 @@ def main() -> int:
     update_parser.add_argument("--amount", type=int)
     update_parser.add_argument("--memo")
     update_parser.add_argument("--tags")
+    add_data_dir_option(update_parser)
 
+    # 거래 삭제
     delete_parser = commands.add_parser("delete", add_help=False)
     delete_parser.add_argument("-help", action="help")
     delete_parser.add_argument("--id", required=True)
+    add_data_dir_option(delete_parser)
 
+    # 월별 요약
     summary_parser = commands.add_parser("summary", add_help=False)
     summary_parser.add_argument("-help", action="help")
     summary_parser.add_argument("-month", required=True)
     summary_parser.add_argument("-top", type=int, default=3)
+    add_data_dir_option(summary_parser)
 
+    # 예산 관리
     budget_parser = commands.add_parser("budget", add_help=False)
     budget_parser.add_argument("-help", action="help")
+    add_data_dir_option(budget_parser)
 
     budget_commands = budget_parser.add_subparsers(
         dest="budget_action",
@@ -308,22 +343,33 @@ def main() -> int:
         add_help=False,
     )
     budget_set_parser.add_argument("-help", action="help")
-    budget_set_parser.add_argument("-month", required=True)
-    budget_set_parser.add_argument("-amount", type=int, required=True)
+    budget_set_parser.add_argument("-month", "--month", required=True)
+    budget_set_parser.add_argument("-amount", "--amount", type=int, required=True)
+    add_data_dir_option(budget_set_parser)
 
+    # CSV 가져오기
     import_parser = commands.add_parser("import", add_help=False)
     import_parser.add_argument("-help", action="help")
     import_parser.add_argument("--from", dest="csv_path", required=True)
+    add_data_dir_option(import_parser)
 
+    # CSV 내보내기
     export_parser = commands.add_parser("export", add_help=False)
     export_parser.add_argument("-help", action="help")
     export_parser.add_argument("--out", required=True)
     export_parser.add_argument("-month")
     export_parser.add_argument("-from", dest="from_date")
     export_parser.add_argument("-to", dest="to_date")
+    add_data_dir_option(export_parser)
 
     args = parser.parse_args()
+
+    # 기본 저장 폴더를 지정하고 필요한 데이터 파일을 초기화합니다.
+    data_dir = getattr(args, "data_dir", "data")
+
     try:
+        initialize_data_files(data_dir)
+
         if args.command == "add":
             add_transaction()
 
@@ -341,18 +387,18 @@ def main() -> int:
 
         elif args.command == "delete":
             delete_transaction_cli(args)
-        
+
         elif args.command == "summary":
             show_month_summary(args.month, args.top)
 
         elif args.command == "budget":
             set_month_budget(args.month, args.amount)
-            
+
         elif args.command == "import":
             import_csv_cli(args.csv_path)
 
         elif args.command == "export":
-            export_csv_cli(args)  
+            export_csv_cli(args)
 
         return 0
 

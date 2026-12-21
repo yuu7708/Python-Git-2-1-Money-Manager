@@ -1,28 +1,24 @@
 
 import json
 import csv
-from pathlib import Path
 import os
+
+from pathlib import Path
 from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Iterator
-from .decorators import measure_time
 
-from .models import Budget, Transaction
-from .storage import (
-    CATEGORIES_FILE,
-    TRANSACTIONS_FILE,
-    BUDGETS_FILE,
-    iter_transactions,
-    save_transaction,
-)
+from .decorators import measure_time
+from .models import Transaction
+from . import storage
+from .storage import iter_transactions, save_transaction
 
 
 def load_categories() -> list[str]:
     """등록된 카테고리를 불러옵니다."""
     categories = []
 
-    with CATEGORIES_FILE.open("r", encoding="utf-8") as file:
+    with storage.CATEGORIES_FILE.open("r", encoding="utf-8") as file:
         for line in file:
             if line.strip():
                 categories.append(json.loads(line))
@@ -92,7 +88,7 @@ def add_category(category: str) -> None:
     if category in categories:
         raise ValueError("이미 등록된 카테고리입니다.")
 
-    with CATEGORIES_FILE.open("a", encoding="utf-8") as file:
+    with storage.CATEGORIES_FILE.open("a", encoding="utf-8") as file:
         file.write(json.dumps(category, ensure_ascii=False) + "\n")
 
 
@@ -113,9 +109,10 @@ def remove_category(category: str) -> None:
         item for item in categories if item != category
     ]
 
-    with CATEGORIES_FILE.open("w", encoding="utf-8") as file:
+    with storage.CATEGORIES_FILE.open("w", encoding="utf-8") as file:
         for item in remaining:
             file.write(json.dumps(item, ensure_ascii=False) + "\n")
+
 
 def search_transactions(
     from_date: str | None = None,
@@ -128,10 +125,16 @@ def search_transactions(
     """조건에 맞는 거래를 한 건씩 검색합니다."""
 
     if from_date:
-        datetime.strptime(from_date, "%Y-%m-%d")
+        try:
+            datetime.strptime(from_date, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("시작 날짜는 YYYY-MM-DD 형식으로 입력하세요.")
 
     if to_date:
-        datetime.strptime(to_date, "%Y-%m-%d")
+        try:
+            datetime.strptime(to_date, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("종료 날짜는 YYYY-MM-DD 형식으로 입력하세요.")
 
     if from_date and to_date and from_date > to_date:
         raise ValueError("시작 날짜가 종료 날짜보다 늦을 수 없습니다.")
@@ -175,7 +178,7 @@ def update_transaction(
 ) -> bool:
     """기존 거래를 수정하고 안전하게 저장합니다."""
 
-    temp_file = TRANSACTIONS_FILE.with_name("transactions.tmp")
+    temp_file = storage.TRANSACTIONS_FILE.with_name("transactions.tmp")
     found = False
 
     try:
@@ -185,12 +188,21 @@ def update_transaction(
                     new_date = transaction_date or current.date
                     new_type = transaction_type or current.type
                     new_category = category or current.category
-                    new_amount = amount if amount is not None else current.amount
+                    new_amount = (
+                        amount if amount is not None else current.amount
+                    )
 
-                    datetime.strptime(new_date, "%Y-%m-%d")
+                    try:
+                        datetime.strptime(new_date, "%Y-%m-%d")
+                    except ValueError:
+                        raise ValueError(
+                            "날짜는 YYYY-MM-DD 형식으로 입력하세요."
+                        )
 
                     if new_type not in ("income", "expense"):
-                        raise ValueError("타입은 income 또는 expense여야 합니다.")
+                        raise ValueError(
+                            "타입은 income 또는 expense여야 합니다."
+                        )
 
                     if new_amount <= 0:
                         raise ValueError("금액은 0보다 커야 합니다.")
@@ -207,6 +219,7 @@ def update_transaction(
                         memo=current.memo if memo is None else memo,
                         tags=current.tags if tags is None else tags,
                     )
+
                     found = True
 
                 file.write(
@@ -214,7 +227,7 @@ def update_transaction(
                 )
 
         if found:
-            os.replace(temp_file, TRANSACTIONS_FILE)
+            os.replace(temp_file, storage.TRANSACTIONS_FILE)
         else:
             temp_file.unlink(missing_ok=True)
 
@@ -228,7 +241,7 @@ def update_transaction(
 def delete_transaction(transaction_id: str) -> bool:
     """거래를 삭제하고 파일을 안전하게 교체합니다."""
 
-    temp_file = TRANSACTIONS_FILE.with_name("transactions.tmp")
+    temp_file = storage.TRANSACTIONS_FILE.with_name("transactions.tmp")
     found = False
 
     try:
@@ -243,7 +256,7 @@ def delete_transaction(transaction_id: str) -> bool:
                 )
 
         if found:
-            os.replace(temp_file, TRANSACTIONS_FILE)
+            os.replace(temp_file, storage.TRANSACTIONS_FILE)
         else:
             temp_file.unlink(missing_ok=True)
 
@@ -252,7 +265,9 @@ def delete_transaction(transaction_id: str) -> bool:
     except Exception:
         temp_file.unlink(missing_ok=True)
         raise
-@measure_time        
+
+
+@measure_time
 def get_month_summary(month: str, top: int = 3) -> dict:
     """월별 수입과 지출을 계산합니다."""
 
@@ -297,6 +312,8 @@ def get_month_summary(month: str, top: int = 3) -> dict:
         "balance": total_income - total_expense,
         "top_categories": top_categories,
     }
+
+
 def set_month_budget(month: str, amount: int) -> None:
     """월별 예산을 저장하거나 수정합니다."""
 
@@ -310,13 +327,12 @@ def set_month_budget(month: str, amount: int) -> None:
 
     budgets = []
 
-    if BUDGETS_FILE.exists():
-        with BUDGETS_FILE.open("r", encoding="utf-8") as file:
+    if storage.BUDGETS_FILE.exists():
+        with storage.BUDGETS_FILE.open("r", encoding="utf-8") as file:
             for line in file:
                 if line.strip():
                     budgets.append(json.loads(line))
 
-    # 같은 달의 예산이 있으면 새 금액으로 교체
     budgets = [
         budget for budget in budgets
         if budget["month"] != month
@@ -327,7 +343,7 @@ def set_month_budget(month: str, amount: int) -> None:
         "amount": amount,
     })
 
-    with BUDGETS_FILE.open("w", encoding="utf-8") as file:
+    with storage.BUDGETS_FILE.open("w", encoding="utf-8") as file:
         for budget in budgets:
             file.write(
                 json.dumps(budget, ensure_ascii=False) + "\n"
@@ -335,13 +351,14 @@ def set_month_budget(month: str, amount: int) -> None:
 
     print(f"[저장 완료] {month} 예산 {amount:,}원")
 
+
 def get_month_budget(month: str) -> int | None:
     """특정 월에 설정된 예산을 불러옵니다."""
 
-    if not BUDGETS_FILE.exists():
+    if not storage.BUDGETS_FILE.exists():
         return None
 
-    with BUDGETS_FILE.open("r", encoding="utf-8") as file:
+    with storage.BUDGETS_FILE.open("r", encoding="utf-8") as file:
         for line in file:
             if not line.strip():
                 continue
@@ -354,8 +371,9 @@ def get_month_budget(month: str) -> int | None:
     return None
 
 
-def import_transactions(csv_path: str) -> int:
-    """CSV 파일에서 거래 내역을 가져옵니다."""
+
+def import_transactions(csv_path: str) -> tuple[int, int]:
+    """CSV 파일에서 거래 내역을 가져옵니다. 중복 거래는 건너뜁니다."""
 
     path = Path(csv_path)
 
@@ -425,7 +443,38 @@ def import_transactions(csv_path: str) -> int:
                 "tags": tags,
             })
 
+    def make_key(row):
+        return (
+            row["date"],
+            row["type"],
+            row["category"],
+            row["amount"],
+            row["memo"],
+            tuple(sorted(row["tags"])),
+        )
+
+    existing_keys = {
+        make_key({
+            "date": transaction.date,
+            "type": transaction.type,
+            "category": transaction.category,
+            "amount": transaction.amount,
+            "memo": transaction.memo,
+            "tags": transaction.tags,
+        })
+        for transaction in iter_transactions()
+    }
+
+    imported_count = 0
+    skipped_count = 0
+
     for row in imported_rows:
+        key = make_key(row)
+
+        if key in existing_keys:
+            skipped_count += 1
+            continue
+
         create_transaction(
             transaction_type=row["type"],
             transaction_date=row["date"],
@@ -435,7 +484,11 @@ def import_transactions(csv_path: str) -> int:
             tags=row["tags"],
         )
 
-    return len(imported_rows)
+        existing_keys.add(key)
+        imported_count += 1
+
+    return imported_count, skipped_count
+
 
 
 def export_transactions(
