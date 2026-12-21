@@ -1,4 +1,4 @@
-
+﻿
 import json
 import csv
 import os
@@ -13,6 +13,26 @@ from .models import Transaction
 from . import storage
 from .storage import iter_transactions, save_transaction
 
+
+def validate_date(date_text: str, label: str = "날짜") -> None:
+    """날짜가 YYYY-MM-DD 형식이며 실제로 존재하는지 검증합니다."""
+    try:
+        parsed_date = datetime.strptime(date_text, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError(f"{label}는 YYYY-MM-DD 형식으로 입력하세요.")
+
+    if parsed_date.strftime("%Y-%m-%d") != date_text:
+        raise ValueError(f"{label}는 YYYY-MM-DD 형식으로 입력하세요.")
+
+def validate_month(month: str) -> None:
+    """월이 YYYY-MM 형식이며 실제 월인지 검증합니다."""
+    try:
+        parsed_month = datetime.strptime(month, "%Y-%m")
+    except ValueError:
+        raise ValueError("월은 YYYY-MM 형식으로 입력하세요.")
+
+    if parsed_month.strftime("%Y-%m") != month:
+        raise ValueError("월은 YYYY-MM 형식으로 입력하세요.")
 
 def load_categories() -> list[str]:
     """등록된 카테고리를 불러옵니다."""
@@ -39,10 +59,7 @@ def create_transaction(
     if transaction_type not in ("income", "expense"):
         raise ValueError("타입은 income 또는 expense여야 합니다.")
 
-    try:
-        datetime.strptime(transaction_date, "%Y-%m-%d")
-    except ValueError:
-        raise ValueError("날짜는 YYYY-MM-DD 형식으로 입력하세요.")
+    validate_date(transaction_date)
 
     if amount <= 0:
         raise ValueError("금액은 0보다 커야 합니다.")
@@ -125,16 +142,10 @@ def search_transactions(
     """조건에 맞는 거래를 한 건씩 검색합니다."""
 
     if from_date:
-        try:
-            datetime.strptime(from_date, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError("시작 날짜는 YYYY-MM-DD 형식으로 입력하세요.")
+        validate_date(from_date, "시작 날짜")
 
     if to_date:
-        try:
-            datetime.strptime(to_date, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError("종료 날짜는 YYYY-MM-DD 형식으로 입력하세요.")
+        validate_date(to_date, "종료 날짜")
 
     if from_date and to_date and from_date > to_date:
         raise ValueError("시작 날짜가 종료 날짜보다 늦을 수 없습니다.")
@@ -143,7 +154,6 @@ def search_transactions(
         raise ValueError("타입은 income 또는 expense여야 합니다.")
 
     for transaction in iter_transactions():
-
         if from_date and transaction.date < from_date:
             continue
 
@@ -192,12 +202,7 @@ def update_transaction(
                         amount if amount is not None else current.amount
                     )
 
-                    try:
-                        datetime.strptime(new_date, "%Y-%m-%d")
-                    except ValueError:
-                        raise ValueError(
-                            "날짜는 YYYY-MM-DD 형식으로 입력하세요."
-                        )
+                    validate_date(new_date)
 
                     if new_type not in ("income", "expense"):
                         raise ValueError(
@@ -272,7 +277,7 @@ def get_month_summary(month: str, top: int = 3) -> dict:
     """월별 수입과 지출을 계산합니다."""
 
     try:
-        datetime.strptime(month, "%Y-%m")
+        validate_month(month)
     except ValueError:
         raise ValueError("월은 YYYY-MM 형식으로 입력하세요.")
 
@@ -318,7 +323,7 @@ def set_month_budget(month: str, amount: int) -> None:
     """월별 예산을 저장하거나 수정합니다."""
 
     try:
-        datetime.strptime(month, "%Y-%m")
+        validate_month(month)
     except ValueError:
         raise ValueError("월은 YYYY-MM 형식으로 입력하세요.")
 
@@ -371,9 +376,8 @@ def get_month_budget(month: str) -> int | None:
     return None
 
 
-
-def import_transactions(csv_path: str) -> tuple[int, int]:
-    """CSV 파일에서 거래 내역을 가져옵니다. 중복 거래는 건너뜁니다."""
+def import_transactions(csv_path: str) -> tuple[int, int, list[str]]:
+    """CSV 거래를 검증하고 중복 및 오류 행을 구분하여 가져옵니다."""
 
     path = Path(csv_path)
 
@@ -381,8 +385,9 @@ def import_transactions(csv_path: str) -> tuple[int, int]:
         raise FileNotFoundError(f"CSV 파일을 찾을 수 없습니다: {csv_path}")
 
     required_columns = {"date", "type", "category", "amount"}
-    imported_rows = []
     categories = load_categories()
+    valid_rows = []
+    errors = []
 
     with path.open("r", encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
@@ -398,50 +403,44 @@ def import_transactions(csv_path: str) -> tuple[int, int]:
             )
 
         for row_number, row in enumerate(reader, start=2):
-            date = (row.get("date") or "").strip()
-            transaction_type = (row.get("type") or "").strip()
-            category = (row.get("category") or "").strip()
-            amount_text = (row.get("amount") or "").strip()
-            memo = (row.get("memo") or "").strip()
-            tag_text = (row.get("tags") or "").strip()
-
             try:
-                datetime.strptime(date, "%Y-%m-%d")
+                date = (row.get("date") or "").strip()
+                transaction_type = (row.get("type") or "").strip()
+                category = (row.get("category") or "").strip()
+                amount_text = (row.get("amount") or "").strip()
+                memo = (row.get("memo") or "").strip()
+                tag_text = (row.get("tags") or "").strip()
+
+                validate_date(date)
+
                 amount = int(amount_text)
-            except ValueError:
-                raise ValueError(
-                    f"CSV {row_number}번째 줄의 날짜 또는 금액이 올바르지 않습니다."
-                )
 
-            if transaction_type not in ("income", "expense"):
-                raise ValueError(
-                    f"CSV {row_number}번째 줄의 거래 타입이 올바르지 않습니다."
-                )
+                if transaction_type not in ("income", "expense"):
+                    raise ValueError("거래 타입은 income 또는 expense여야 합니다.")
 
-            if amount <= 0:
-                raise ValueError(
-                    f"CSV {row_number}번째 줄의 금액은 양수여야 합니다."
-                )
+                if amount <= 0:
+                    raise ValueError("금액은 0보다 커야 합니다.")
 
-            if category not in categories:
-                raise ValueError(
-                    f"CSV {row_number}번째 줄의 카테고리가 등록되어 있지 않습니다."
-                )
+                if category not in categories:
+                    raise ValueError("등록되지 않은 카테고리입니다.")
 
-            tags = [
-                item.strip()
-                for item in tag_text.split(",")
-                if item.strip()
-            ]
+                tags = [
+                    item.strip()
+                    for item in tag_text.split(",")
+                    if item.strip()
+                ]
 
-            imported_rows.append({
-                "date": date,
-                "type": transaction_type,
-                "category": category,
-                "amount": amount,
-                "memo": memo,
-                "tags": tags,
-            })
+                valid_rows.append({
+                    "date": date,
+                    "type": transaction_type,
+                    "category": category,
+                    "amount": amount,
+                    "memo": memo,
+                    "tags": tags,
+                })
+
+            except ValueError as error:
+                errors.append(f"CSV {row_number}번째 줄: {error}")
 
     def make_key(row):
         return (
@@ -453,42 +452,75 @@ def import_transactions(csv_path: str) -> tuple[int, int]:
             tuple(sorted(row["tags"])),
         )
 
-    existing_keys = {
-        make_key({
+    existing_keys = set()
+    last_number = 0
+
+    for transaction in iter_transactions():
+        existing_keys.add(make_key({
             "date": transaction.date,
             "type": transaction.type,
             "category": transaction.category,
             "amount": transaction.amount,
             "memo": transaction.memo,
             "tags": transaction.tags,
-        })
-        for transaction in iter_transactions()
-    }
+        }))
 
-    imported_count = 0
+        try:
+            number = int(transaction.id.split("-")[-1])
+            last_number = max(last_number, number)
+        except ValueError:
+            continue
+
+    new_transactions = []
     skipped_count = 0
 
-    for row in imported_rows:
+    for row in valid_rows:
         key = make_key(row)
 
         if key in existing_keys:
             skipped_count += 1
             continue
 
-        create_transaction(
-            transaction_type=row["type"],
-            transaction_date=row["date"],
-            category=row["category"],
+        last_number += 1
+
+        transaction = Transaction(
+            id=f"TX-{last_number:06d}",
+            type=row["type"],
+            date=row["date"],
             amount=row["amount"],
+            category=row["category"],
             memo=row["memo"],
             tags=row["tags"],
         )
 
+        new_transactions.append(transaction)
         existing_keys.add(key)
-        imported_count += 1
 
-    return imported_count, skipped_count
+    transaction_file = storage.TRANSACTIONS_FILE
+    temp_file = transaction_file.with_name("transactions.import.tmp")
 
+    if new_transactions:
+        try:
+            with transaction_file.open("r", encoding="utf-8") as source:
+                with temp_file.open("w", encoding="utf-8") as target:
+                    for line in source:
+                        target.write(line)
+
+                    for transaction in new_transactions:
+                        target.write(
+                            json.dumps(
+                                asdict(transaction),
+                                ensure_ascii=False,
+                            ) + "\n"
+                        )
+
+            os.replace(temp_file, transaction_file)
+
+        except Exception:
+            temp_file.unlink(missing_ok=True)
+            raise
+
+    return len(new_transactions), skipped_count, errors
 
 
 def export_transactions(
@@ -501,7 +533,7 @@ def export_transactions(
 
     if month:
         try:
-            datetime.strptime(month, "%Y-%m")
+            validate_month(month)
         except ValueError:
             raise ValueError("월은 YYYY-MM 형식으로 입력하세요.")
 
@@ -509,11 +541,8 @@ def export_transactions(
             raise ValueError("월 또는 날짜 범위 중 하나만 선택하세요.")
 
     elif from_date and to_date:
-        try:
-            datetime.strptime(from_date, "%Y-%m-%d")
-            datetime.strptime(to_date, "%Y-%m-%d")
-        except ValueError:
-            raise ValueError("날짜는 YYYY-MM-DD 형식으로 입력하세요.")
+        validate_date(from_date, "시작 날짜")
+        validate_date(to_date, "종료 날짜")
 
         if from_date > to_date:
             raise ValueError("시작 날짜가 종료 날짜보다 늦을 수 없습니다.")

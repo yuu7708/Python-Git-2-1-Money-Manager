@@ -281,9 +281,15 @@ def show_month_summary(month: str, top: int) -> None:
 
 
 def import_csv_cli(csv_path: str) -> None:
-    """CSV 파일에서 거래를 가져옵니다."""
-    imported, skipped = import_transactions(csv_path)
-    print(f"[완료] imported={imported}, skipped={skipped}")
+    imported, duplicates, errors = import_transactions(csv_path)
+
+    print(
+        f"[완료] imported={imported}, "
+        f"duplicates={duplicates}, failed={len(errors)}"
+    )
+
+    for error in errors:
+        print(f"[가져오기 실패] {error}")
 
 
 def export_csv_cli(args: argparse.Namespace) -> None:
@@ -448,16 +454,20 @@ def main() -> int:
 
         return 0
 
-    
-    except (ValueError, OSError) as error:
-        print(f"\n[오류] {error}")
-        print("[힌트] 입력값과 저장 파일을 확인하세요.")
+    except ValueError as error:
+        print(f"\n[입력 또는 데이터 오류] {error}")
+        print("[힌트] 입력값과 데이터 내용을 확인하세요.")
         return 1
 
+    except OSError as error:
+        print(f"\n[파일 입출력 오류] {error}")
+        print("[힌트] 저장 폴더와 파일의 접근 권한을 확인하세요.")
+        return 3
+
     except Exception as error:
-        print(f"\n[오류] 예상하지 못한 문제가 발생했습니다: {error}")
-        print("[힌트] 입력값과 저장 파일을 확인하고 다시 실행하세요.")
-        return 1
+        print(f"\n[예상하지 못한 오류] {error}")
+        print("[힌트] 오류 내용을 확인하고 다시 실행하세요.")
+        return 4
 
 if __name__ == "__main__":
     raise SystemExit(main())
