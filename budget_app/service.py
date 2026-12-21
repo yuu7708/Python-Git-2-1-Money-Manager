@@ -1,14 +1,13 @@
-﻿
+
 import json
 import csv
-import os
 
 from pathlib import Path
 from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Iterator
 
-from .decorators import measure_time
+from .decorators import log_errors, measure_time
 from .models import Transaction
 from . import storage
 from .storage import iter_transactions, save_transaction
@@ -54,7 +53,7 @@ def create_transaction(
     memo: str = "",
     tags: list[str] | None = None,
 ) -> Transaction:
-    """새로운 거래를 만들고 저장합니다."""
+    """거래 파일을 잠근 상태에서 새 거래를 만들고 저장합니다."""
 
     if transaction_type not in ("income", "expense"):
         raise ValueError("타입은 income 또는 expense여야 합니다.")
@@ -67,31 +66,31 @@ def create_transaction(
     if category not in load_categories():
         raise ValueError("등록되지 않은 카테고리입니다.")
 
-    last_number = 0
+    with storage.transaction_file_lock():
+        last_number = 0
 
-    for transaction in iter_transactions():
-        try:
-            number = int(transaction.id.split("-")[-1])
-            last_number = max(last_number, number)
-        except ValueError:
-            continue
+        for transaction in iter_transactions():
+            try:
+                number = int(transaction.id.split("-")[-1])
+                last_number = max(last_number, number)
+            except ValueError:
+                continue
 
-    transaction_id = f"TX-{last_number + 1:06d}"
+        transaction_id = f"TX-{last_number + 1:06d}"
 
-    transaction = Transaction(
-        id=transaction_id,
-        type=transaction_type,
-        date=transaction_date,
-        amount=amount,
-        category=category,
-        memo=memo,
-        tags=tags or [],
-    )
+        transaction = Transaction(
+            id=transaction_id,
+            type=transaction_type,
+            date=transaction_date,
+            amount=amount,
+            category=category,
+            memo=memo,
+            tags=tags or [],
+        )
 
-    save_transaction(transaction)
+        save_transaction(transaction)
 
     return transaction
-
 
 def add_category(category: str) -> None:
     """새로운 카테고리를 등록합니다."""
@@ -176,7 +175,7 @@ def search_transactions(
 
         yield transaction
 
-
+@log_errors
 def update_transaction(
     transaction_id: str,
     transaction_date: str | None = None,
@@ -186,92 +185,87 @@ def update_transaction(
     memo: str | None = None,
     tags: list[str] | None = None,
 ) -> bool:
-    """기존 거래를 수정하고 안전하게 저장합니다."""
+    """기존 거래를 잠금 상태에서 수정하고 백업 후 안전하게 저장합니다."""
 
     temp_file = storage.TRANSACTIONS_FILE.with_name("transactions.tmp")
     found = False
 
-    try:
-        with temp_file.open("w", encoding="utf-8") as file:
-            for current in iter_transactions():
-                if current.id == transaction_id:
-                    new_date = transaction_date or current.date
-                    new_type = transaction_type or current.type
-                    new_category = category or current.category
-                    new_amount = (
-                        amount if amount is not None else current.amount
-                    )
-
-                    validate_date(new_date)
-
-                    if new_type not in ("income", "expense"):
-                        raise ValueError(
-                            "타입은 income 또는 expense여야 합니다."
+    with storage.transaction_file_lock():
+        try:
+            with temp_file.open("w", encoding="utf-8") as file:
+                for current in iter_transactions():
+                    if current.id == transaction_id:
+                        new_date = transaction_date or current.date
+                        new_type = transaction_type or current.type
+                        new_category = category or current.category
+                        new_amount = (
+                            amount if amount is not None else current.amount
                         )
 
-                    if new_amount <= 0:
-                        raise ValueError("금액은 0보다 커야 합니다.")
+                        validate_date(new_date)
 
-                    if new_category not in load_categories():
-                        raise ValueError("등록되지 않은 카테고리입니다.")
+                        if new_type not in ("income", "expense"):
+                            raise ValueError(
+                                "타입은 income 또는 expense여야 합니다."
+                            )
 
-                    current = replace(
-                        current,
-                        date=new_date,
-                        type=new_type,
-                        category=new_category,
-                        amount=new_amount,
-                        memo=current.memo if memo is None else memo,
-                        tags=current.tags if tags is None else tags,
+                        if new_amount <= 0:
+                            raise ValueError("금액은 0보다 커야 합니다.")
+
+                        if new_category not in load_categories():
+                            raise ValueError("등록되지 않은 카테고리입니다.")
+
+                        current = replace(
+                            current,
+                            date=new_date,
+                            type=new_type,
+                            category=new_category,
+                            amount=new_amount,
+                            memo=current.memo if memo is None else memo,
+                            tags=current.tags if tags is None else tags,
+                        )
+
+                        found = True
+
+                    file.write(
+                        json.dumps(asdict(current), ensure_ascii=False) + "\n"
                     )
 
-                    found = True
+            if found:
+                storage.replace_transaction_file(temp_file)
 
-                file.write(
-                    json.dumps(asdict(current), ensure_ascii=False) + "\n"
-                )
+            return found
 
-        if found:
-            os.replace(temp_file, storage.TRANSACTIONS_FILE)
-        else:
+        finally:
             temp_file.unlink(missing_ok=True)
 
-        return found
-
-    except Exception:
-        temp_file.unlink(missing_ok=True)
-        raise
-
-
+@log_errors
 def delete_transaction(transaction_id: str) -> bool:
-    """거래를 삭제하고 파일을 안전하게 교체합니다."""
+    """거래를 잠금 상태에서 삭제하고 백업 후 안전하게 저장합니다."""
 
     temp_file = storage.TRANSACTIONS_FILE.with_name("transactions.tmp")
     found = False
 
-    try:
-        with temp_file.open("w", encoding="utf-8") as file:
-            for transaction in iter_transactions():
-                if transaction.id == transaction_id:
-                    found = True
-                    continue
+    with storage.transaction_file_lock():
+        try:
+            with temp_file.open("w", encoding="utf-8") as file:
+                for transaction in iter_transactions():
+                    if transaction.id == transaction_id:
+                        found = True
+                        continue
 
-                file.write(
-                    json.dumps(asdict(transaction), ensure_ascii=False) + "\n"
-                )
+                    file.write(
+                        json.dumps(asdict(transaction), ensure_ascii=False)
+                        + "\n"
+                    )
 
-        if found:
-            os.replace(temp_file, storage.TRANSACTIONS_FILE)
-        else:
+            if found:
+                storage.replace_transaction_file(temp_file)
+
+            return found
+
+        finally:
             temp_file.unlink(missing_ok=True)
-
-        return found
-
-    except Exception:
-        temp_file.unlink(missing_ok=True)
-        raise
-
-
 @measure_time
 def get_month_summary(month: str, top: int = 3) -> dict:
     """월별 수입과 지출을 계산합니다."""
@@ -375,9 +369,9 @@ def get_month_budget(month: str) -> int | None:
 
     return None
 
-
+@log_errors
 def import_transactions(csv_path: str) -> tuple[int, int, list[str]]:
-    """CSV 거래를 검증하고 중복 및 오류 행을 구분하여 가져옵니다."""
+    """CSV 거래를 검증하고 잠금 및 백업을 적용하여 가져옵니다."""
 
     path = Path(csv_path)
 
@@ -412,11 +406,12 @@ def import_transactions(csv_path: str) -> tuple[int, int, list[str]]:
                 tag_text = (row.get("tags") or "").strip()
 
                 validate_date(date)
-
                 amount = int(amount_text)
 
                 if transaction_type not in ("income", "expense"):
-                    raise ValueError("거래 타입은 income 또는 expense여야 합니다.")
+                    raise ValueError(
+                        "거래 타입은 income 또는 expense여야 합니다."
+                    )
 
                 if amount <= 0:
                     raise ValueError("금액은 0보다 커야 합니다.")
@@ -452,76 +447,83 @@ def import_transactions(csv_path: str) -> tuple[int, int, list[str]]:
             tuple(sorted(row["tags"])),
         )
 
-    existing_keys = set()
-    last_number = 0
-
-    for transaction in iter_transactions():
-        existing_keys.add(make_key({
-            "date": transaction.date,
-            "type": transaction.type,
-            "category": transaction.category,
-            "amount": transaction.amount,
-            "memo": transaction.memo,
-            "tags": transaction.tags,
-        }))
-
-        try:
-            number = int(transaction.id.split("-")[-1])
-            last_number = max(last_number, number)
-        except ValueError:
-            continue
-
-    new_transactions = []
     skipped_count = 0
+    new_transactions = []
 
-    for row in valid_rows:
-        key = make_key(row)
+    # 기존 거래 확인부터 최종 파일 교체까지 잠금을 유지합니다.
+    with storage.transaction_file_lock():
+        existing_keys = set()
+        last_number = 0
 
-        if key in existing_keys:
-            skipped_count += 1
-            continue
+        for transaction in iter_transactions():
+            existing_keys.add(make_key({
+                "date": transaction.date,
+                "type": transaction.type,
+                "category": transaction.category,
+                "amount": transaction.amount,
+                "memo": transaction.memo,
+                "tags": transaction.tags,
+            }))
 
-        last_number += 1
+            try:
+                number = int(transaction.id.split("-")[-1])
+                last_number = max(last_number, number)
+            except ValueError:
+                continue
 
-        transaction = Transaction(
-            id=f"TX-{last_number:06d}",
-            type=row["type"],
-            date=row["date"],
-            amount=row["amount"],
-            category=row["category"],
-            memo=row["memo"],
-            tags=row["tags"],
+        for row in valid_rows:
+            key = make_key(row)
+
+            if key in existing_keys:
+                skipped_count += 1
+                continue
+
+            last_number += 1
+
+            transaction = Transaction(
+                id=f"TX-{last_number:06d}",
+                type=row["type"],
+                date=row["date"],
+                amount=row["amount"],
+                category=row["category"],
+                memo=row["memo"],
+                tags=row["tags"],
+            )
+
+            new_transactions.append(transaction)
+            existing_keys.add(key)
+
+        transaction_file = storage.TRANSACTIONS_FILE
+        temp_file = transaction_file.with_name(
+            "transactions.import.tmp"
         )
 
-        new_transactions.append(transaction)
-        existing_keys.add(key)
+        if new_transactions:
+            try:
+                with transaction_file.open(
+                    "r", encoding="utf-8"
+                ) as source:
+                    with temp_file.open(
+                        "w", encoding="utf-8"
+                    ) as target:
+                        for line in source:
+                            target.write(line)
 
-    transaction_file = storage.TRANSACTIONS_FILE
-    temp_file = transaction_file.with_name("transactions.import.tmp")
+                        for transaction in new_transactions:
+                            target.write(
+                                json.dumps(
+                                    asdict(transaction),
+                                    ensure_ascii=False,
+                                ) + "\n"
+                            )
 
-    if new_transactions:
-        try:
-            with transaction_file.open("r", encoding="utf-8") as source:
-                with temp_file.open("w", encoding="utf-8") as target:
-                    for line in source:
-                        target.write(line)
+                storage.replace_transaction_file(temp_file)
 
-                    for transaction in new_transactions:
-                        target.write(
-                            json.dumps(
-                                asdict(transaction),
-                                ensure_ascii=False,
-                            ) + "\n"
-                        )
-
-            os.replace(temp_file, transaction_file)
-
-        except Exception:
-            temp_file.unlink(missing_ok=True)
-            raise
+            except Exception:
+                temp_file.unlink(missing_ok=True)
+                raise
 
     return len(new_transactions), skipped_count, errors
-
 
 def export_transactions(
     csv_path: str,
